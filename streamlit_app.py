@@ -168,7 +168,7 @@ with st.expander("New here? How to use this"):
 - **The plan** shows the best way to split its budget. Change the budget and it updates.
 - **Products** compares every product, and shows how to split one budget across all of them.
 - **Try a spend** answers "what would I get back for £X?", in total or for one channel.
-- **Scenarios** lets you save several options and compare them side by side.
+- **Scenarios** lets you change the whole budget or one activity, such as TV, then save options and compare them.
 - **Channel detail** has the full figures and an Excel download.
 - **Limits** sets the least and most each channel can get. Changes only affect your own session.
 
@@ -201,7 +201,7 @@ with tab_limits:
 store[f"limits_{src}"] = edited.copy()
 
 # ---------- Optimise ----------
-last_year = model.channels["last_year"].fillna(0)
+last_year = model.channels["last_year"].fillna(0).astype(float)
 try:
     curves = opt.apply_inflation(model.curves, edited["inflation"] / 100, method)
     lo, hi = opt.snap_limits(curves, edited["minimum"], edited["maximum"])
@@ -316,7 +316,7 @@ def product_view(name):
     table = store.get(f"limits_{key}", mo.channels.assign(inflation=mo.channels["inflation"] * 100))
     c = opt.apply_inflation(mo.curves, table["inflation"] / 100, store.get(f"method_{key}", opt.COST))
     low, high = opt.snap_limits(c, table["minimum"], table["maximum"])
-    ly = mo.channels["last_year"].fillna(0)
+    ly = mo.channels["last_year"].fillna(0).astype(float)
     return dict(curves=c, lo=low, hi=high, last_year=ly, ly_rev=opt.revenue_at(c, ly), non_media=store.get(f"base_{key}", mo.non_media))
 
 
@@ -513,6 +513,63 @@ with tab_try:
 
 # ---------- Scenarios ----------
 BEST, SAME, TYPED = "Best split", "Same mix as last year", "I'll type it"
+WHOLE, ACTIVITY = "The whole budget", "One activity"
+HOLD, SHARE = "Keep them as they are", "Share the difference across them"
+
+
+def move_activity(start, activity, pct, rest):
+    """Spend by channel after moving one activity by pct. The others stay put, or absorb the difference in proportion."""
+    out = start.copy()
+    out[activity] = start[activity] * (1 + pct / 100)
+    others = start.drop(activity)
+    if rest == SHARE and others.sum() > 0:
+        left = others.sum() - (out[activity] - start[activity])
+        if left < 0:
+            raise opt.InputError(f"There isn't enough in the other channels to fund {pct:+g}% on {activity}.")
+        out[others.index] = others * left / others.sum()
+    over = out[out > curves.index[-1]]
+    if len(over):
+        raise opt.InputError(f"That puts more than {m(curves.index[-1], 2)} into {over.index[0]}, which is as far as the estimates go.")
+    return out
+
+
+def swing_chart(labels, values, texts, colours, key):
+    """Bars either side of zero, first label at the top."""
+    fig = go.Figure(go.Bar(y=labels[::-1], x=values[::-1], orientation="h", width=0.58, marker_color=colours[::-1], text=texts[::-1],
+                           textposition="outside", cliponaxis=False, textfont=dict(color=ui.SUPPORT["ink"], size=14),
+                           hovertemplate="%{y}: %{text}<extra></extra>"))
+    ui.style(fig, 36 + 40 * len(labels))
+    low, high = min(min(values), 0), max(max(values), 0)
+    pad = max(high - low, 1e-9) * 0.5
+    fig.update_xaxes(visible=False, range=[low - (pad if low < 0 else 0), high + (pad if high > 0 else 0)])
+    fig.update_yaxes(type="category", showgrid=False, ticksuffix="  ", tickfont=dict(color=ui.SUPPORT["ink"], size=14))
+    fig.add_vline(x=0, line_color=ui.OTHER, line_width=1)
+    st.plotly_chart(fig, key=key, config={"displayModeBar": False}, **ui.full_width(st.plotly_chart))
+
+
+def activity_views(start, activity, pct, begin):
+    """How far one activity can move, and the same move made on every activity in turn."""
+    base = opt.revenue_at(curves, start)
+    left, right_col = st.columns(2, gap="medium")
+    with left, ui.card("scenario_ladder"):
+        ui.card_head(f"{activity}, up and down", f"Change in revenue from {begin}, with the other channels left alone")
+        steps = [p for p in (-50, -25, -10, 10, 25, 50) if start[activity] * (1 + p / 100) <= curves.index[-1]]
+        gains = [opt.revenue_at(curves, move_activity(start, activity, p, HOLD))[activity] - base[activity] for p in steps]
+        swing_chart([f"{p:+d}%" for p in steps], gains, [f"<b>{'+' if g > 0 else ''}{m(g, 2)}</b>" for g in gains], [NAVY] * len(steps), "chart_ladder")
+        st.caption(f"{activity} starts at {m(start[activity], 2)}.")
+    with right_col, ui.card("scenario_every"):
+        rows = {}
+        for ch in curves.columns:
+            moved = start[ch] * pct / 100
+            if abs(moved) >= 1 and start[ch] + moved <= curves.index[-1]:
+                rows[ch] = (opt.revenue_at(curves, move_activity(start, ch, pct, HOLD))[ch] - base[ch]) / moved
+        rate = pd.Series(rows, dtype=float).sort_values(ascending=False)
+        if len(rate):
+            most, least = rate.index[0], rate.index[-1]
+            ui.card_head(f"{'Adding to' if pct > 0 else 'Cutting'} {most} {'earns' if pct > 0 else 'costs'} the most, {least} the least",
+                         f"Revenue {'gained for each £1 added' if pct > 0 else 'lost for each £1 cut'} if each activity moved by {pct:+g}%")
+            swing_chart(list(rate.index), list(rate), [f"<b>£{v:.2f}</b>" for v in rate],
+                        [ui.BRAND["teal"] if ch == activity else NAVY for ch in rate.index], "chart_every")
 
 
 def run_scenario(sc):
@@ -538,31 +595,76 @@ with tab_scen:
     ui.section(f"Scenarios: {product}", "scenarios", "Build a few options, give each a name and compare what they bring back.")
     saved = st.session_state.setdefault(f"scenarios_{data_id}", [])
     turn = st.session_state.setdefault("scenario_turn", 0)  # new keys after each save, so the form clears
+    add = examples = False
     with ui.card("scenario_form"):
-        a, b, c = st.columns([3, 2, 2], gap="medium")
-        name = a.text_input("Scenario name", placeholder="For example: Cut TV, grow PMax", max_chars=40, key=f"sc_name_{src}_{turn}")
-        split = b.selectbox("How to split the money", [BEST, SAME, TYPED], key="sc_split")
-        prices = c.number_input("Media prices change by (%)", min_value=-50.0, max_value=100.0, value=0.0, step=1.0, format="%.1f",
-                                key=f"sc_prices_{src}_{turn}", help="5 means the same media costs 5% more than last year, in every channel.")
-        new = dict(split=split, prices=prices, keep=True)
-        if split == TYPED:
-            typed = st.data_editor(pd.DataFrame({"spend": last_year.round()}).rename_axis("Channel").T, key=f"sc_typed_{src}_{turn}", hide_index=True,
-                                   column_config={ch: st.column_config.NumberColumn(ch, format="localized", min_value=0,
-                                                                                    max_value=float(curves.index[-1]), step=1) for ch in curves.columns},
-                                   **ui.full_width(st.data_editor))
-            new["spend"] = typed.loc["spend"].fillna(0).astype(float).to_dict()
-            new["total"] = sum(new["spend"].values())
-            st.caption(f"Starts at last year's spend. Your total: {m(new['total'], 2)}.")
+        scope = ui.tab_choice("What to change", [WHOLE, ACTIVITY], key=f"sc_scope_{src}")
+        if scope == WHOLE:
+            a, b, c = st.columns([3, 2, 2], gap="medium")
+            name = a.text_input("Scenario name", placeholder="For example: Cut TV, grow PMax", max_chars=40, key=f"sc_name_{src}_{turn}")
+            split = b.selectbox("How to split the money", [BEST, SAME, TYPED], key="sc_split")
+            prices = c.number_input("Media prices change by (%)", min_value=-50.0, max_value=100.0, value=0.0, step=1.0, format="%.1f",
+                                    key=f"sc_prices_{src}_{turn}", help="5 means the same media costs 5% more than last year, in every channel.")
+            new = dict(split=split, prices=prices, keep=True)
+            if split == TYPED:
+                typed = st.data_editor(pd.DataFrame({"spend": last_year.round()}).rename_axis("Channel").T, key=f"sc_typed_{src}_{turn}", hide_index=True,
+                                       column_config={ch: st.column_config.NumberColumn(ch, format="localized", min_value=0,
+                                                                                        max_value=float(curves.index[-1]), step=1) for ch in curves.columns},
+                                       **ui.full_width(st.data_editor))
+                new["spend"] = typed.loc["spend"].fillna(0).astype(float).to_dict()
+                new["total"] = sum(new["spend"].values())
+                st.caption(f"Starts at last year's spend. Your total: {m(new['total'], 2)}.")
+            else:
+                a, b = st.columns([3, 4], vertical_alignment="bottom", gap="medium")
+                new["total"] = a.number_input("Total media spend (£)", min_value=0.0, max_value=float(curves.index[-1] * len(curves.columns)),
+                                              value=min(model.budget, float(curves.index[-1] * len(curves.columns))), step=100_000.0, format="%.0f", key=f"sc_total_{src}_{turn}")
+                if split == BEST:
+                    new["keep"] = b.checkbox("Keep to the channel limits", value=True, key=f"sc_keep_{src}_{turn}",
+                                             help=f"With the limits on, the total has to be between {m(lo.sum(), 2)} and {m(hi.sum(), 2)}.")
+            a, b, _ = st.columns([2, 2, 3])
+            add = a.button("Save scenario", type="primary", key="sc_add", **ui.full_width(st.button))
+            examples = b.button("Add three examples", key="sc_examples", **ui.full_width(st.button))
         else:
-            a, b = st.columns([3, 4], vertical_alignment="bottom", gap="medium")
-            new["total"] = a.number_input("Total media spend (£)", min_value=0.0, max_value=float(curves.index[-1] * len(curves.columns)),
-                                          value=min(model.budget, float(curves.index[-1] * len(curves.columns))), step=100_000.0, format="%.0f", key=f"sc_total_{src}_{turn}")
-            if split == BEST:
-                new["keep"] = b.checkbox("Keep to the channel limits", value=True, key=f"sc_keep_{src}_{turn}",
-                                         help=f"With the limits on, the total has to be between {m(lo.sum(), 2)} and {m(hi.sum(), 2)}.")
-        a, b, _ = st.columns([2, 2, 3])
-        add = a.button("Save scenario", type="primary", key="sc_add", **ui.full_width(st.button))
-        examples = b.button("Add three examples", key="sc_examples", **ui.full_width(st.button))
+            a, b, c = st.columns([3, 2, 2], gap="medium")
+            activity = a.selectbox("Activity", list(curves.columns), index=list(curves.columns).index(last_year.idxmax()), key=f"sc_activity_{src}")
+            pct = b.number_input("Change its spend by (%)", min_value=-100.0, max_value=300.0, value=-20.0, step=5.0, format="%.0f", key=f"sc_pct_{src}",
+                                 help="-100 switches it off. 100 doubles it.")
+            begin = c.selectbox("Starting from", ["Last year", "The plan"], key=f"sc_begin_{src}")
+            a, b = st.columns([3, 4], gap="medium", vertical_alignment="bottom")
+            name = a.text_input("Scenario name", placeholder=f"{activity} {pct:+g}%", max_chars=40, key=f"sc_act_name_{src}_{turn}")
+            rest = b.radio("What happens to the other channels?", [HOLD, SHARE], horizontal=True, key=f"sc_rest_{src}",
+                           help="Sharing the difference keeps the total the same: a cut is spread across the other channels, and an increase is taken from them.")
+            start = last_year if begin == "Last year" else result.spend
+            try:
+                moved = move_activity(start, activity, pct, rest)
+                was_back, now_back = opt.revenue_at(curves, start), opt.revenue_at(curves, moved)
+                gap, extra = now_back.sum() - was_back.sum(), moved.sum() - start.sum()
+                ui.kpi_row([
+                    dict(label=f"{activity} spend", value=m(moved[activity], 2), change=change(moved[activity], start[activity]),
+                         note=f"vs {m(start[activity], 2)}", good_when=None),
+                    dict(label=f"{activity} revenue", value=m(now_back[activity], 2), change=change(now_back[activity], was_back[activity]),
+                         note=f"vs {m(was_back[activity], 2)}"),
+                    dict(label="All media spend", value=m(moved.sum(), 2), change=change(moved.sum(), start.sum()), note=f"vs {m(start.sum(), 2)}", good_when=None),
+                    dict(label="All media revenue", value=m(now_back.sum(), 2), change=change(now_back.sum(), was_back.sum()), note=f"vs {m(was_back.sum(), 2)}"),
+                ])
+                if abs(extra) >= 1 and rest == HOLD:
+                    st.markdown(f"This {'adds' if extra > 0 else 'saves'} **{m(abs(extra), 2)}** of spend and {'gains' if gap > 0 else 'loses'} "
+                                f"**{m(abs(gap), 2)}** of revenue, or £{gap / extra:.2f} for each £1 {'added' if extra > 0 else 'saved'}.")
+                elif rest == SHARE and abs(gap) >= 1:
+                    st.markdown(f"For the same total spend, this {'gains' if gap > 0 else 'loses'} **{m(abs(gap), 2)}** of revenue.")
+                a, _ = st.columns([2, 5])
+                if a.button("Save scenario", type="primary", key="sc_add_activity", **ui.full_width(st.button)):
+                    label = name.strip() or f"{activity} {pct:+g}%" + (", total held" if rest == SHARE else "") + (" from the plan" if begin == "The plan" else "")
+                    if label in {x["name"] for x in saved} | {"Last year", "The plan"}:
+                        st.error(f"There is already a scenario called {label}. Pick another name.")
+                    else:
+                        saved.append(dict(name=label, split=TYPED, prices=0.0, keep=False, total=float(moved.sum()), spend=moved.to_dict(),
+                                          how=f"{activity} {pct:+g}% on {begin.lower()}" + (", others adjusted" if rest == SHARE else "")))
+                        st.session_state.scenario_turn += 1
+                        st.rerun()
+            except opt.InputError as e:
+                st.error(str(e))
+    if scope == ACTIVITY and pct:
+        activity_views(start, activity, pct, begin.lower())
 
     taken = {x["name"] for x in saved} | {"Last year", "The plan"}
     if add:
@@ -591,7 +693,7 @@ with tab_scen:
     for text in broken:
         st.warning(f"{text} Left out of the comparison.")
     how = {"Last year": "Actual spend", "The plan": "Best split"} | {
-        x["name"]: x["split"].replace("I'll type it", "Typed in") + (f", prices {x['prices']:+g}%" if x["prices"] else "") for x in saved}
+        x["name"]: x.get("how") or x["split"].replace("I'll type it", "Typed in") + (f", prices {x['prices']:+g}%" if x["prices"] else "") for x in saved}
     compare = pd.DataFrame([{
         "Scenario": n, "How it is split": how[n], "Media spend": sp.sum(), "Spend change": sp.sum() - ly_spend,
         "Revenue from media": rv.sum(), "Revenue change": rv.sum() - ly_rev.sum(),
@@ -626,7 +728,8 @@ with tab_scen:
         ui.card_head("Side by side", "Totals first, then what each channel gets")
         st.dataframe(compare.style.format({"Media spend": lambda v: m(v, 2), "Spend change": plus, "Revenue from media": lambda v: m(v, 1),
                                            "Revenue change": plus, "Return per £1": "£{:.2f}"}),
-                     column_config={"Scenario": st.column_config.TextColumn(width="medium")}, **ui.full_width(st.dataframe))
+                     column_config={"Scenario": st.column_config.TextColumn(width="medium"),
+                                    "How it is split": st.column_config.TextColumn(width="medium")}, **ui.full_width(st.dataframe))
         by_channel = pd.DataFrame({n: sp for n, (sp, _) in runs.items()}).rename_axis("Channel")
         st.dataframe(by_channel.style.format("£{:,.0f}"), height=(len(by_channel) + 1) * 35 + 3, **ui.full_width(st.dataframe))
         buf = io.BytesIO()
