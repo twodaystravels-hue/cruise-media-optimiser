@@ -10,9 +10,9 @@ import optimiser as opt
 from data_loader import load_bundled
 
 
-@pytest.fixture(scope="module")
-def model():
-    return load_bundled()
+@pytest.fixture(scope="module", params=list(load_bundled()))
+def model(request):
+    return load_bundled()[request.param]
 
 
 def run(m, **kw):

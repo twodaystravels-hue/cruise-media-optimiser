@@ -1,6 +1,6 @@
-# Cruise Media Optimiser
+# Travel Media Optimiser
 
-Splits a media budget across channels to bring in the most revenue, and lets a marketer test spends and compare scenarios.
+Splits a media budget across products and channels to bring in the most revenue, and lets a marketer test spends and compare scenarios.
 
 **All the data in this repo is invented.** `make_sample_data.py` creates it.
 
@@ -14,6 +14,8 @@ Splits a media budget across channels to bring in the most revenue, and lets a m
 Each channel has a curve showing how revenue grows with spend, with returns shrinking as spend rises. Every channel starts
 at its minimum. The rest of the budget goes out £10k at a time to whichever channel returns most for it. Because returns
 always shrink, that finds the best split, and the tests check it against an exhaustive search (`pip install pytest`, then `pytest`).
+
+To use your own figures, load one Excel optimiser per product under Advanced settings.
 
 | File | What it does |
 |---|---|

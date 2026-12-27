@@ -1,10 +1,4 @@
-"""Reads the model inputs, either from the files beside this one or straight from the Excel optimiser.
-
-To refresh the bundled data from a new workbook:
-    python data_loader.py path/to/optimiser.xlsm
-"""
-import json
-import sys
+"""Reads the model inputs, either from the sample files beside this one or from uploaded Excel optimisers."""
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -25,13 +19,17 @@ class Model:
     non_media: float
 
 
-def load_bundled() -> Model:
-    s = json.loads((DATA / "settings.json").read_text())
-    return Model(
-        curves=pd.read_csv(DATA / "response_curves.csv", index_col="spend"),
-        channels=pd.read_csv(DATA / "channels.csv", index_col="channel"),
-        **s,
-    )
+def load_bundled() -> dict[str, Model]:
+    """The sample data, one model per product. A product only has the channels it uses."""
+    curves = pd.read_csv(DATA / "response_curves.csv")
+    channels = pd.read_csv(DATA / "channels.csv")
+    out = {}
+    for row in pd.read_csv(DATA / "products.csv").itertuples():
+        mine = channels[channels["product"] == row.product].drop(columns="product").set_index("channel")
+        out[row.product] = Model(
+            curves=curves[curves["product"] == row.product].set_index("spend")[list(mine.index)],
+            channels=mine, budget=float(row.budget), sales_target=float(row.sales_target), non_media=float(row.non_media))
+    return out
 
 
 def load_workbook(file) -> Model:
@@ -83,15 +81,3 @@ def load_workbook(file) -> Model:
     if not all(isinstance(v, (int, float)) for v in values.values()):
         raise InputError("Total Budget, Sales Target or non-media revenue is blank in the workbook.")
     return Model(curves=curves, channels=channels.astype(float), **{k: float(v) for k, v in values.items()})
-
-
-if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit(__doc__)
-    m = load_workbook(sys.argv[1])
-    DATA.mkdir(exist_ok=True)
-    m.curves.to_csv(DATA / "response_curves.csv")
-    m.channels.to_csv(DATA / "channels.csv")
-    (DATA / "settings.json").write_text(json.dumps(
-        {"budget": m.budget, "sales_target": m.sales_target, "non_media": m.non_media}, indent=2))
-    print(f"Saved {len(m.curves.columns)} channels to {DATA}")

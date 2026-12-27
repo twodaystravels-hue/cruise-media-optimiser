@@ -93,3 +93,5 @@
 @container main (max-width:900px){.sg-top nav{display:none}.sg-hero{min-height:360px}.sg-hero>svg{opacity:.35}}
 @media (prefers-reduced-motion:reduce){[data-testid="stMain"]{scroll-behavior:auto}}
 .sg-notice{background:var(--lilac);color:var(--navy);text-align:center;font-size:16px;font-weight:500;padding:12px 20px;border-radius:10px}
+.st-key-search_panel [data-testid="stSelectbox"] [role="group"],.st-key-search_panel [data-testid="stSelectbox"] [data-baseweb="select"]>div{min-height:50px;border-color:var(--navy)!important;font-size:17px}
+.st-key-sgcard_portfolio [data-testid="stWidgetLabel"] p{color:var(--navy);font-size:16px;font-weight:600}
