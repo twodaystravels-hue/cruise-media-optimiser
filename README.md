@@ -20,5 +20,5 @@ always shrink, that finds the best split, and the tests check it against an exha
 | `streamlit_app.py` | The page |
 | `optimiser.py` | The allocation logic, with no Streamlit in it |
 | `data_loader.py` | Reads the sample data or an uploaded workbook |
-| `site_ui/` | Colours, font, layout and chart style |
-| `tests/` | Checks on the allocation logic |
+| `look.py`, `style.css`, `figtree.woff2` | Colours, font, layout and chart style |
+| `test_optimiser.py` | Checks on the allocation logic |

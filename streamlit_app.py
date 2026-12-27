@@ -7,7 +7,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 import optimiser as opt
-import site_ui as ui
+import look as ui
 from data_loader import load_bundled, load_workbook
 
 APP = "Cruise Media Optimiser"

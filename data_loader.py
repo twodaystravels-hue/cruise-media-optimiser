@@ -1,4 +1,4 @@
-"""Reads the model inputs, either from the data/ folder or straight from the Excel optimiser.
+"""Reads the model inputs, either from the files beside this one or straight from the Excel optimiser.
 
 To refresh the bundled data from a new workbook:
     python data_loader.py path/to/optimiser.xlsm
@@ -13,7 +13,7 @@ import pandas as pd
 
 from optimiser import InputError, check_curves
 
-DATA = Path(__file__).parent / "data"
+DATA = Path(__file__).parent
 
 
 @dataclass

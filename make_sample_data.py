@@ -1,4 +1,4 @@
-"""Creates the invented figures in data/. Nothing here comes from a real business.
+"""Creates the invented figures used by the app. Nothing here comes from a real business.
 
 Each channel follows revenue = ceiling * (1 - exp(-spend / pace)), so returns shrink as spend grows.
 """
@@ -25,8 +25,7 @@ def tens(x):
 
 
 if __name__ == "__main__":
-    out = Path(__file__).parent / "data"
-    out.mkdir(exist_ok=True)
+    out = Path(__file__).parent
     spend = np.arange(0, 3_000_001, 10_000, dtype=float)
     pd.DataFrame({c: top * (1 - np.exp(-spend / pace)) for c, (_, top, pace) in CHANNELS.items()},
                  index=pd.Index(spend, name="spend")).round(2).to_csv(out / "response_curves.csv")
